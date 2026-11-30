@@ -275,7 +275,7 @@
     font-weight: 600;
   }
 
-  /* 右上：展示コントロール（背景リセット・モード切替・全画面） */
+  /* 右上：展示コントロール */
   #hud-top-right {
     position: fixed;
     right: 28px;
@@ -507,7 +507,7 @@
   <p>人が去ったあとも、そこに立っていた時間だけは砂山として残る。映像は保存しません。</p>
   <p class="status" id="status" role="status" aria-live="polite"></p>
   <div class="actions">
-    <button id="camBtn" type="button">カメラで始める（全画面・多人数対応）</button>
+    <button id="camBtn" type="button">カメラで始める</button>
     <button id="mouseBtn" type="button">手元で試す（マウス・タッチ）</button>
   </div>
 </div>
@@ -533,7 +533,7 @@
         うえからふってくる<strong>サラサラの砂</strong>を、あなたの体や手でせき止めて「砂の山」をつくる作品です。
       </p>
       <div class="guide-steps">
-        <div><strong>📷 カメラのとき（全画面・多人数対応）：</strong><br>カメラの前に立つと、何人でも・手を大きく広げても、画面全体の輪郭の上に砂が積もります。設置時や背景が変わったときは右上の「背景リセット」を押してください。</div>
+        <div><strong>📷 カメラのとき（全画面AIシルエット）：</strong><br>カメラの前に立つと、あなたの肩やあたま・広げた手の輪郭の上に砂が引っかかり、斜めにすべり落ちながら山のように積もります。その場からいなくなると、あなたの形をした「砂の山」だけが残ります。</div>
         <div><strong>🖱️ マウス・スマホのとき：</strong><br>画面のうえでカーソルを動かしたり指でなぞったりすると、差し出した手のうえに砂が積もって山ができます。押し続けると指を閉じて砂をせき止められます。</div>
       </div>
       <p>
@@ -543,17 +543,16 @@
   </div>
 </div>
 
-<!-- 右上：展示コントロール（背景リセット・全画面・モード切替） -->
+<!-- 右上：展示コントロール -->
 <div id="hud-top-right" class="hud-layer">
   <div class="hud-btn-row">
-    <button id="bg-reset-btn" class="hud-ctrl-btn" type="button" title="無人の状態で押すと背景を再記憶します">背景リセット (B)</button>
     <button id="fs-btn" class="hud-ctrl-btn" type="button">全画面 (F)</button>
     <button id="mode-switch-btn" class="hud-ctrl-btn" type="button">CAMERA MODE に切替</button>
   </div>
   <div id="mode-toast" role="status" aria-live="polite"></div>
 </div>
 
-<!-- 左下：ステートメント用の極細ライン -->
+<!-- 左下：ステートメント用ヘアライン・トリガー -->
 <div id="hud-bottom-left" class="hud-layer">
   <button id="stmt-trigger" class="hairline-btn" type="button" aria-expanded="false" aria-controls="stmt-drawer">
     <span class="hairline"></span>
@@ -617,15 +616,11 @@
   'use strict';
 
   const Q = new URLSearchParams(location.search);
+  const MP_BASE = Q.get('mp') || 'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/';
   const SWEEP_AT = (Q.get('sweep') || '').match(/^(\d{1,2}):(\d{2})$/);
-  let diffThreshold = clampNum(parseFloat(Q.get('thresh')), 10, 90, 28);
   let debug = Q.get('debug') === '1';
 
-  function clampNum(v, min, max, fallback) {
-    return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
-  }
-
-  // 画面のアスペクト比に100%一致するフルスクリーン内部グリッド
+  // 画面のアスペクト比に100%一致するフルスクリーン内部グリッド（切り取り枠なし）
   let MW = 160, MH = 120;
   let GW = 640, GH = 480;
   let K = GW / MW;
@@ -644,11 +639,6 @@
   let sand = new Uint8Array(N);
   let age = new Uint8Array(N);
   let solid = new Uint8Array(N);
-
-  // 背景差分エンジン用バッファ（全画面・多人数・広角対応）
-  let bgRGB = new Float32Array(MW * MH * 3);
-  let hasBg = false;
-  let bgCaptureCountdown = 0;
   let liveMask = new Float32Array(MW * MH);
   let maskAvg = new Float32Array(MW * MH);
 
@@ -698,9 +688,6 @@
     sand = new Uint8Array(N);
     age = new Uint8Array(N);
     solid = new Uint8Array(N);
-
-    bgRGB = new Float32Array(MW * MH * 3);
-    hasBg = false;
     liveMask = new Float32Array(MW * MH);
     maskAvg = new Float32Array(MW * MH);
 
@@ -731,14 +718,12 @@
     const nowAspect = H > 0 ? W / H : 1;
     if (prevW === 0 || Math.abs(prevAspect - nowAspect) > 0.08) {
       initGridBuffers();
-      if (mode === 'camera') triggerBgReset();
     }
   }
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-  // 画面100%に隙間なくフィット（切り抜き枠なし）
   function fullFit() {
     return { sx: W / GW, sy: H / GH };
   }
@@ -910,7 +895,7 @@
   function startSweep() { if (!sweep) sweep = { x: -16 }; }
 
   // ============================================================
-  // 入力：全画面・多人数対応 背景差分シルエット ＆ 手の影
+  // 入力：全画面100% AI人体切り抜き（くっきり影絵・切り取り枠なし）
   // ============================================================
   let lastLiveUpdate = 0;
 
@@ -929,11 +914,12 @@
     if (silImg) silCtx.putImageData(silImg, 0, 0);
   }
 
-  function updateGridFromMask(now) {
+  function onLiveMask(now) {
+    if (mode !== 'mediapipe') return;
     lastLiveUpdate = now;
 
     for (let i = 0; i < maskAvg.length; i++) {
-      maskAvg[i] += (liveMask[i] - maskAvg[i]) * 0.42;
+      maskAvg[i] += (liveMask[i] - maskAvg[i]) * 0.45;
     }
 
     for (let y = 0; y < GH; y++) {
@@ -944,7 +930,7 @@
         const x0 = Math.floor(fx), x1 = Math.min(MW - 1, x0 + 1), tx = fx - x0;
         const a = maskAvg[y0 * MW + x0] * (1 - tx) + maskAvg[y0 * MW + x1] * tx;
         const b = maskAvg[y1 * MW + x0] * (1 - tx) + maskAvg[y1 * MW + x1] * tx;
-        solid[y * GW + x] = (a * (1 - ty) + b * ty) > 0.46 ? 1 : 0;
+        solid[y * GW + x] = (a * (1 - ty) + b * ty) > 0.45 ? 1 : 0;
       }
     }
 
@@ -1101,7 +1087,7 @@
   document.addEventListener('pointerleave', () => { pointer.inside = false; });
   window.addEventListener('blur', () => { pointer.inside = false; pointer.down = false; });
 
-  // ---------- カメラ制御（全画面100%カバー・多人数＆広角シルエット抽出） ----------
+  // ---------- カメラ制御（全画面100% AI人体切り抜き・縮小枠なし） ----------
   const video = document.createElement('video');
   video.playsInline = true;
   video.muted = true;
@@ -1109,7 +1095,10 @@
   let mode = 'idle';
   let camOn = false;
   let camStream = null;
-  let lastCamProcess = 0;
+  let seg = null;
+  let segLoaded = false;
+  let segBusy = false;
+  let lastInfer = 0;
 
   function stopCamera() {
     camOn = false;
@@ -1120,112 +1109,103 @@
     video.srcObject = null;
   }
 
-  function triggerBgReset() {
-    hasBg = false;
-    bgCaptureCountdown = 8; // 8フレーム平均して無人の背景を記憶
-    showToast('背景を記憶しています…');
-  }
+  // カメラ映像を縮小ボックスではなく、画面全体（0, 0, MW, MH）いっぱいにそのまま描画
+  function drawFullMaskSource(src) {
+    const sw0 = src.videoWidth || src.width || MW;
+    const sh0 = src.videoHeight || src.height || MH;
+    if (!sw0 || !sh0) return;
 
-  // カメラ映像を縮小フレーム枠ではなく、画面全体（MW × MH）いっぱいにミラー描画
-  function drawFullCameraFrame() {
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    if (!vw || !vh) return false;
-
-    const srcRatio = vw / vh;
+    const srcRatio = sw0 / sh0;
     const dstRatio = MW / MH;
-    let sx = 0, sy = 0, sw = vw, sh = vh;
+    let sx = 0, sy = 0, sw = sw0, sh = sh0;
     if (srcRatio > dstRatio) {
-      sw = vh * dstRatio;
-      sx = (vw - sw) * 0.5;
+      sw = sh0 * dstRatio;
+      sx = (sw0 - sw) * 0.5;
     } else {
-      sh = vw / dstRatio;
-      sy = (vh - sh) * 0.5;
+      sh = sw0 / dstRatio;
+      sy = (sh0 - sh) * 0.5;
     }
 
     mctx.save();
+    mctx.clearRect(0, 0, MW, MH);
     mctx.translate(MW, 0);
     mctx.scale(-1, 1);
-    mctx.drawImage(video, sx, sy, sw, sh, 0, 0, MW, MH);
+    mctx.drawImage(src, sx, sy, sw, sh, 0, 0, MW, MH);
     mctx.restore();
-    return true;
   }
 
-  // 3x3平滑化＋背景差分（何人入っても、近づいても、手を広げても全画面で反応）
-  function processCameraFrame(now) {
-    if (!drawFullCameraFrame()) return;
-    const img = mctx.getImageData(0, 0, MW, MH).data;
-    const len = MW * MH;
-
-    // 3x3ボックスブラーで暗所ノイズを除去
-    const smoothRGB = new Float32Array(len * 3);
-    for (let y = 0; y < MH; y++) {
-      const y0 = Math.max(0, y - 1), y1 = Math.min(MH - 1, y + 1);
-      for (let x = 0; x < MW; x++) {
-        const x0 = Math.max(0, x - 1), x1 = Math.min(MW - 1, x + 1);
-        let r = 0, g = 0, b = 0, cnt = 0;
-        for (let yy = y0; yy <= y1; yy++) {
-          for (let xx = x0; xx <= x1; xx++) {
-            const p = (yy * MW + xx) * 4;
-            r += img[p]; g += img[p + 1]; b += img[p + 2];
-            cnt++;
-          }
-        }
-        const idx3 = (y * MW + x) * 3;
-        smoothRGB[idx3] = r / cnt;
-        smoothRGB[idx3 + 1] = g / cnt;
-        smoothRGB[idx3 + 2] = b / cnt;
+  function loadScript(src, ms) {
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[src="${src}"]`);
+      if (existing && window.SelfieSegmentation) {
+        resolve();
+        return;
       }
-    }
-
-    // 初回または「背景リセット」時は基準の部屋（背景）を学習
-    if (!hasBg) {
-      if (bgCaptureCountdown === 8) {
-        bgRGB.set(smoothRGB);
-      } else {
-        for (let i = 0; i < len * 3; i++) {
-          bgRGB[i] = bgRGB[i] * 0.7 + smoothRGB[i] * 0.3;
-        }
-      }
-      bgCaptureCountdown--;
-      if (bgCaptureCountdown <= 0) {
-        hasBg = true;
-        showToast('全画面センサー準備完了（複数人・広角対応）');
-      }
-      return;
-    }
-
-    // 背景との色・輝度差分から人体シルエットを抽出
-    let activeCount = 0;
-    for (let i = 0; i < len; i++) {
-      const i3 = i * 3;
-      const dr = smoothRGB[i3] - bgRGB[i3];
-      const dg = smoothRGB[i3 + 1] - bgRGB[i3 + 1];
-      const db = smoothRGB[i3 + 2] - bgRGB[i3 + 2];
-      const dist = Math.sqrt(dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11);
-
-      const m = smoothstep(diffThreshold * 0.75, diffThreshold * 1.45, dist);
-      liveMask[i] = m;
-      if (m > 0.5) activeCount++;
-    }
-
-    // 誰もいない時間が続いた場合、照明のゆっくりした変化に背景を自動追従させる
-    if (activeCount < len * 0.008) {
-      for (let i = 0; i < len * 3; i++) {
-        bgRGB[i] += (smoothRGB[i] - bgRGB[i]) * 0.015;
-      }
-    }
-
-    updateGridFromMask(now);
+      const s = document.createElement('script');
+      s.src = src;
+      s.crossOrigin = 'anonymous';
+      const to = setTimeout(() => reject(new Error('Script load timeout')), ms);
+      s.onload = () => { clearTimeout(to); resolve(); };
+      s.onerror = () => { clearTimeout(to); reject(new Error('Script load failed')); };
+      document.head.appendChild(s);
+    });
   }
 
-  function camTick(now) {
-    if (!camOn || mode !== 'camera') return;
+  async function initSegmentation() {
+    if (!segLoaded) {
+      await loadScript(MP_BASE + 'selfie_segmentation.js', 15000);
+      if (!window.SelfieSegmentation) {
+        throw new Error('SelfieSegmentation class missing');
+      }
+      seg = new window.SelfieSegmentation({
+        locateFile: f => MP_BASE + f
+      });
+      // modelSelection: 1（ランドスケープ広角・引きの全身／多人数に強いモデル）
+      seg.setOptions({ modelSelection: 1, selfieMode: false });
+      seg.onResults(onSegResults);
+      await Promise.race([
+        seg.initialize(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('Model init timeout')), 30000))
+      ]);
+      segLoaded = true;
+    }
+  }
+
+  function onSegResults(r) {
+    if (mode !== 'mediapipe' || !r || !r.segmentationMask) return;
+    drawFullMaskSource(r.segmentationMask);
+    const d = mctx.getImageData(0, 0, MW, MH).data;
+    let aMin = 255, aMax = 0;
+    for (let i = 3; i < d.length; i += 4) {
+      if (d[i] < aMin) aMin = d[i];
+      if (d[i] > aMax) aMax = d[i];
+    }
+    const useAlpha = (aMax - aMin) > 40;
+
+    // 枠フェードなしでAIが抜いたくっきり影絵をそのまま反映
+    for (let i = 0; i < MW * MH; i++) {
+      const v = (useAlpha ? d[i * 4 + 3] : d[i * 4]) / 255;
+      liveMask[i] = smoothstep(0.36, 0.64, v);
+    }
+    onLiveMask(performance.now());
+  }
+
+  async function camTick(now) {
+    if (!camOn || mode !== 'mediapipe') return;
     requestAnimationFrame(camTick);
     if (video.readyState < 2 || video.videoWidth === 0) return;
-    if (now - lastCamProcess < 33) return;
-    lastCamProcess = now;
-    processCameraFrame(now);
+    if (now - lastInfer < 35) return;
+    if (segBusy) return;
+
+    lastInfer = now;
+    segBusy = true;
+    try {
+      await seg.send({ image: video });
+    } catch (e) {
+      console.warn('MediaPipe frame error:', e);
+    } finally {
+      segBusy = false;
+    }
   }
 
   async function startCamera(onStatus) {
@@ -1242,13 +1222,20 @@
       audio: false
     });
 
+    try {
+      if (onStatus) onStatus('人体輪郭AIモデルを読み込んでいます（初回のみ数秒かかります）…');
+      await initSegmentation();
+    } catch (e) {
+      stream.getTracks().forEach(t => t.stop());
+      throw new Error('人体認識モデルの読み込みに失敗しました。通信環境を確認するか「手元で試す」をお選びください。');
+    }
+
     camStream = stream;
     video.srcObject = stream;
     await video.play();
     camOn = true;
     clearSilhouette();
-    mode = 'camera';
-    triggerBgReset();
+    mode = 'mediapipe';
     updateModeSwitchUI();
     requestAnimationFrame(camTick);
   }
@@ -1348,7 +1335,7 @@
       ctx.font = '11px ui-monospace, Menlo, monospace';
       ctx.fillStyle = 'rgba(238,242,241,0.8)';
       ctx.textBaseline = 'top';
-      ctx.fillText('mode ' + mode + '   thresh ' + diffThreshold.toFixed(0) + '   fps ' + fps.toFixed(0) + '   sand ' + (massRatio * 100).toFixed(1) + '%', 20, 108);
+      ctx.fillText('mode ' + mode + '   fps ' + fps.toFixed(0) + '   sand ' + (massRatio * 100).toFixed(1) + '%', 20, 108);
       ctx.restore();
     }
   }
@@ -1377,8 +1364,8 @@
 
       if (mode === 'pointer') {
         renderHandShadow();
-      } else if (now - lastLiveUpdate > 800 && mode === 'camera') {
-        if (solid.some(v => v)) { liveMask.fill(0); updateGridFromMask(now); }
+      } else if (now - lastLiveUpdate > 800 && mode === 'mediapipe') {
+        if (solid.some(v => v)) { liveMask.fill(0); onLiveMask(now); }
       }
 
       for (let k = 0; k < SUBSTEPS; k++) stepSand();
@@ -1417,7 +1404,6 @@
   const stmtDrawer = document.getElementById('stmt-drawer');
   const stmtClose = document.getElementById('stmt-close');
 
-  const bgResetBtn = document.getElementById('bg-reset-btn');
   const fsBtn = document.getElementById('fs-btn');
   const modeSwitchBtn = document.getElementById('mode-switch-btn');
   const modeToast = document.getElementById('mode-toast');
@@ -1437,10 +1423,8 @@
   function updateModeSwitchUI() {
     if (mode === 'pointer') {
       modeSwitchBtn.textContent = 'CAMERA MODE に切替';
-      bgResetBtn.style.display = 'none';
     } else {
       modeSwitchBtn.textContent = 'MOUSE / TOUCH に切替';
-      bgResetBtn.style.display = 'inline-block';
     }
   }
 
@@ -1476,10 +1460,6 @@
     }
   });
 
-  bgResetBtn.addEventListener('click', () => {
-    if (mode === 'camera') triggerBgReset();
-  });
-
   fsBtn.addEventListener('click', () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
@@ -1491,9 +1471,10 @@
   modeSwitchBtn.addEventListener('click', async () => {
     if (mode === 'pointer') {
       modeSwitchBtn.disabled = true;
-      showToast('全画面カメラを起動しています…');
+      showToast('全画面カメラとAIモデルを起動しています…');
       try {
         await startCamera(msg => { showToast(msg); });
+        showToast('カメラモード（全画面AI人体輪郭）に切り替えました');
       } catch (e) {
         console.warn(e);
         showToast(e.message || 'カメラを使用できませんでした');
@@ -1543,8 +1524,6 @@
     if (k === 'f') {
       if (!document.fullscreenElement) document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
       else document.exitFullscreen && document.exitFullscreen();
-    } else if (k === 'b') {
-      if (mode === 'camera') triggerBgReset();
     } else if (k === 'd') {
       debug = !debug;
     } else if (k === 's') {
@@ -1555,12 +1534,6 @@
       hudTopLeft.classList.toggle('on');
       hudTopRight.classList.toggle('on');
       hudBottomLeft.classList.toggle('on');
-    } else if (k === '[' || e.key === '-') {
-      diffThreshold = clampNum(diffThreshold - 3, 10, 90, diffThreshold);
-      showToast('検出感度しきい値: ' + diffThreshold);
-    } else if (k === ']' || e.key === '=' || e.key === '+') {
-      diffThreshold = clampNum(diffThreshold + 3, 10, 90, diffThreshold);
-      showToast('検出感度しきい値: ' + diffThreshold);
     }
   });
 
@@ -1572,7 +1545,7 @@
   window.addEventListener('resize', resize);
   window.addEventListener('beforeunload', saveSand);
 
-  window.__suna = { sand, age, solid, startSweep, triggerBgReset, get mass() { return massRatio; }, get mode() { return mode; } };
+  window.__suna = { sand, age, solid, startSweep, get mass() { return massRatio; }, get mode() { return mode; }, liveMask, onLiveMask };
 
   resize();
   idb.open().then(() => idb.get()).then(rec => {
