@@ -607,7 +607,7 @@
   const Q = new URLSearchParams(location.search);
   const MP_BASE = Q.get('mp') || 'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/';
   const SWEEP_AT = (Q.get('sweep') || '').match(/^(\d{1,2}):(\d{2})$/);
-  let camScale = clampNum(parseFloat(Q.get('scale')), 0.25, 1.0, 0.58);
+  let camScale = clampNum(parseFloat(Q.get('scale')), 0.25, 1.0, 0.42);
   let debug = Q.get('debug') === '1';
 
   function clampNum(v, min, max, fallback) {
@@ -1180,36 +1180,10 @@
     }
     const useAlpha = (aMax - aMin) > 40;
 
-    // 実際にカメラ映像が描かれている四角い領域の境界（左端・右端・上端）
-    const dw = MW * camScale;
-    const dh = MH * camScale;
-    const dx = Math.max(0, (MW - dw) * 0.5);
-    const dy = Math.max(0, MH - dh);
-    const rightBound = Math.min(MW, dx + dw);
-    const bottomBound = MH;
-
-    for (let y = 0; y < MH; y++) {
-      // カメラ枠内での相対Y（0.0 = 枠上端, 1.0 = 画面底辺）
-      const relY = clamp((y - dy) / Math.max(1, bottomBound - dy), 0, 1);
-
-      // 上端（頭側）の水平カット防止
-      const topFade = smoothstep(0.05, 0.32, relY);
-
-      // 左右の端（dx と rightBound）から内側に向かって広くフェード領域を取り、
-      // 左端・右端のどちらに寄っても垂直な壁（四角い肩）が出ないようにする
-      const sideFadeWidth = (rightBound - dx) * (0.24 + 0.14 * relY);
-
-      for (let x = 0; x < MW; x++) {
-        const i = y * MW + x;
-
-        const leftFade = smoothstep(dx + 3, dx + 3 + sideFadeWidth, x);
-        const rightFade = smoothstep(dx + 3, dx + 3 + sideFadeWidth, rightBound - x);
-
-        const envelope = topFade * leftFade * rightFade;
-
-        const v = (useAlpha ? d[i * 4 + 3] : d[i * 4]) / 255;
-        liveMask[i] = smoothstep(0.35, 0.65, v) * envelope;
-      }
+    // 枠フェード（topFade / leftFade / rightFade）を廃止し、AIが抜いた輪郭をそのまま使う
+    for (let i = 0; i < MW * MH; i++) {
+      const v = (useAlpha ? d[i * 4 + 3] : d[i * 4]) / 255;
+      liveMask[i] = smoothstep(0.38, 0.65, v);
     }
     onLiveMask(performance.now());
   }
